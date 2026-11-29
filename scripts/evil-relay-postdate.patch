@@ -9,6 +9,11 @@ case). The patch exists ONLY to make a relay/bridge present an attacker-chosen
 future notBefore (in particular on the CERTS-cell RSA identity certificate, which
 is the one Tor logs) to a dialing client, so the client logs it.
 
+The day count is capped at a sane future bound (~10000 years): an absurd value
+would overflow time_t and wrap the not-before into the PAST, which would validate
+the certificate and make the reproduction silently do nothing instead of failing
+loudly. Any realistic test value is well within the bound.
+
 Apply from the Tor source root:  patch -p1 < evil-relay-postdate.patch
 
 (The hunk line numbers are for Tor 0.4.9.15's src/lib/tls/x509.c; patch matches
@@ -16,7 +21,7 @@ on context, so a small line-number drift in another point release is tolerated.)
 
 --- a/src/lib/tls/x509.c
 +++ b/src/lib/tls/x509.c
-@@ -52,6 +52,22 @@
+@@ -52,6 +52,26 @@
 
    *start_time_out = start_time;
    *end_time_out = end_time;
@@ -30,7 +35,11 @@ on context, so a small line-number drift in another point release is tolerated.)
 +    const char *evil_days_str = getenv("TOR_EVIL_POSTDATE_DAYS");
 +    if (evil_days_str) {
 +      long evil_days = atol(evil_days_str);
-+      if (evil_days > 0) {
++      /* Cap at a sane future bound: an absurd value would overflow time_t and
++       * wrap the not-before into the PAST, so the cert would validate and the
++       * repro would silently do nothing instead of failing loudly. ~10000 years
++       * is future enough for any test and nowhere near time_t overflow. */
++      if (evil_days > 0 && evil_days <= 3650000) {
 +        *start_time_out = now + (time_t)evil_days * 24 * 3600;
 +        *end_time_out = *start_time_out + (time_t)cert_lifetime;
 +      }
