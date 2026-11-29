@@ -121,23 +121,37 @@ for _i in $(seq 1 40); do
 done
 sleep 2
 
+## ---------- PRECONDITION ASSERTION ----------
+## The rest is only meaningful if the evil relay actually produced an attacker
+## lifetime line. An under-dated cert (POSTDATE_DAYS within Tor's 30-day future
+## tolerance) or an unpatched / stale PATCHED_TOR yields NO line, in which case a
+## "the notice sink dropped it" conclusion would be vacuously, misleadingly true.
+## Fail loudly instead of reporting a false success.
+if ! grep --quiet -e "certificate lifetime runs from" -- "${work}/client/info.log"; then
+  log "FATAL: no 'certificate lifetime runs from' line in the client info log."
+  log "Cause: PATCHED_TOR unpatched/stale, or POSTDATE_DAYS=${postdate_days} within Tor's 30-day future tolerance."
+  log "info log tail:"
+  tail -40 -- "${work}/client/info.log" 2>/dev/null || true
+  exit 1
+fi
+
 ## ---------- EVIDENCE ----------
 printf '%s\n' "" "================ EVIDENCE ================"
-printf '%s\n' "--- client INFO log: cert-lifetime + severity lines ---"
-grep -nE "certificate lifetime runs from|Certificate (not yet valid|already expired)" "${work}/client/info.log" \
+printf '%s\n' "--- client INFO log: cert-lifetime + rejection + severity lines ---"
+grep -nE "certificate lifetime runs from|Certificate (not yet valid|already expired)|bad CERTS cell" -- "${work}/client/info.log" \
   || printf '%s\n' "(none in info log)"
 
 printf '%s\n' "" "--- same lines in the NOTICE log (shipped /run/tor/log level) ---"
-grep -nE "certificate lifetime runs from|Certificate (not yet valid|already expired)" "${work}/client/notice.log" \
+grep -nE "certificate lifetime runs from|Certificate (not yet valid|already expired)|bad CERTS cell" -- "${work}/client/notice.log" \
   || printf '%s\n' "(NONE in notice log -- shipped sink drops the [info] line)"
 
 printf '%s\n' "" "--- faithful helper sink on the INFO log (grep for invalid, sed the date) ---"
-if grep "Certificate \(not yet valid\|already expired\)\." "${work}/client/info.log" >/dev/null; then
+if grep -e "Certificate \(not yet valid\|already expired\)\." -- "${work}/client/info.log" >/dev/null; then
   printf '%s\n' "cert-lifetime-valid: INVALID (exit 1) -> a parser proceeds to the cert date"
 else
   printf '%s\n' "cert-lifetime-valid: no match"
 fi
-extract_info="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' "${work}/client/info.log" | tail -n 1)"
+extract_info="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' -- "${work}/client/info.log" | tail -n 1)"
 printf '%s\n' "cert-valid-after (from INFO log): \"${extract_info}\""
 if [ -n "${extract_info}" ]; then
   parsed_info="$(date --utc --date="${extract_info}" '+%F %T' 2>/dev/null || printf '%s\n' PARSE_FAIL)"
@@ -146,7 +160,7 @@ if [ -n "${extract_info}" ]; then
 fi
 
 printf '%s\n' "" "--- faithful helper sink on the NOTICE log (shipped config) ---"
-extract_notice="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' "${work}/client/notice.log" | tail -n 1)"
+extract_notice="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' -- "${work}/client/notice.log" | tail -n 1)"
 printf '%s\n' "cert-valid-after (from NOTICE log): \"${extract_notice}\""
 if [ -z "${extract_notice}" ]; then
   printf '%s\n' "  => EMPTY: the shipped notice sink defeats the relay/bridge path"

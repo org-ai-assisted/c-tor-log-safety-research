@@ -27,14 +27,14 @@ printf '%s\n' "=== input log ==="
 cat -- "${log_file}"
 
 printf '%s\n' "" "=== step 1: cert-lifetime-valid (grep for the invalid marker) ==="
-if grep "Certificate \(not yet valid\|already expired\)\." "${log_file}" >/dev/null; then
+if grep -e "Certificate \(not yet valid\|already expired\)\." -- "${log_file}" >/dev/null; then
   printf '%s\n' "INVALID marker present -> a parser proceeds to read the cert date."
 else
   printf '%s\n' "no invalid marker -> parser would not proceed."
 fi
 
 printf '%s\n' "" "=== step 2: cert-valid-after (sed the date out of the lifetime line) ==="
-extracted="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' "${log_file}" | tail -n 1)"
+extracted="$(sed -n 's/^.*certificate lifetime runs from \(.*\) through.*$/\1/p' -- "${log_file}" | tail -n 1)"
 printf '%s\n' "extracted notBefore: \"${extracted}\""
 
 if [ -n "${extracted}" ]; then

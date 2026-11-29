@@ -1,10 +1,10 @@
 # c-tor-log-safety-research
 
 Security research into a concrete footgun: a malicious Tor relay or bridge can
-present a self-made link certificate with any `notBefore` date it likes, and Tor
-logs that attacker-chosen date **verbatim** in a human-readable log line -- before
-rejecting the connection. Any tool that parses the Tor log for a certificate
-lifetime therefore reads an attacker-controlled date.
+present a self-made certificate with any `notBefore` date it likes, and Tor logs
+that attacker-chosen date **verbatim** in a human-readable log line while rejecting
+the connection. Any tool that parses the Tor log for a certificate lifetime
+therefore reads an attacker-controlled date.
 
 The concrete downstream consumer studied here is `anondate`, the best-effort
 pre-sdwdate clock-bootstrap helper in Kicksecure / Whonix, which parsed that log
@@ -31,36 +31,58 @@ cross-checks?
 - Tor itself is trusted and uncompromised. The attacker forges nothing Tor-signed
   (no consensus, no descriptor, no authority signature).
 - The attacker operates a relay/bridge the client dials, or sits on-path for a
-  directory-authority dial, and presents a self-made TLS/link certificate whose
-  `notBefore` is any date it chooses (up to year 9999).
-- Tor validates the certificate and rejects the connection on identity pinning, but
-  it logs the peer certificate lifetime **before** rejecting:
+  directory-authority dial, and presents a CERTS cell whose **legacy RSA identity
+  certificate** (an X.509 certificate) has a `notBefore` the attacker chooses (any
+  date up to year 9999). The attacker controls their own certificate, so this needs
+  no key compromise.
+- While validating the CERTS cell, Tor logs the certificate lifetime **before**
+  rejecting it (`src/lib/tls/x509_openssl.c`):
 
       Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
       (certificate lifetime runs from <attacker notBefore> through <...>. Your time is <now>.)
 
-- A helper that greps/seds that line adopts `<attacker notBefore>` as a time hint
-  and can move the system clock toward it.
+  Tor then rejects the connection: `Received a bad CERTS cell: The legacy RSA ID
+  certificate was not valid`. The rejection reason **is** the invalid (future)
+  certificate lifetime -- not identity pinning. Tor is not fooled; it correctly
+  refuses the connection. But it has already written the attacker's chosen date to
+  the log.
+- A helper that greps/seds that lifetime line adopts `<attacker notBefore>` as a
+  time hint and can move the system clock toward it.
+
+## Which certificate, exactly
+
+In the default Ed25519 link handshake, the X.509 certificate whose lifetime Tor
+checks and logs is the **legacy RSA identity certificate** in the CERTS cell
+(`or_handshake_certs_ed25519_ok` -> `tor_tls_cert_is_valid(rsa_id_cert, ...)` in
+`src/feature/nodelist/torcert.c`). The Ed25519 certificates carry their own
+expiration and are validated by a different path that does not emit the
+human-readable lifetime line; the TLS/link X.509 certificate is only matched against
+the TLS key, its lifetime is not the one logged here. So the attacker's surface is
+specifically the CERTS-cell RSA identity certificate's `notBefore`, and a plain TLS
+listener does not reproduce it -- a Tor link-protocol v3 CERTS cell with a
+future-dated RSA identity certificate is required.
 
 ## Findings (what is tested vs derived)
 
 | Claim | Basis |
 | --- | --- |
-| The parsed date is the peer certificate `notBefore`, logged verbatim; attacker-controlled. | Source (`src/lib/tls/x509_openssl.c`) + **live repro (tested)**. |
-| A relay/bridge dial logs the line at severity `INFO`. | **Live repro (tested)**: a stock client dialing a patched evil bridge logged it at `[info]`. |
+| The parsed date is the RSA identity certificate `notBefore`, logged verbatim; attacker-controlled. | Source (`x509_openssl.c`, `torcert.c`) + **live repro (tested)**. |
+| Tor logs the lifetime, then rejects the connection as "a bad CERTS cell: The legacy RSA ID certificate was not valid" (a not-yet-valid failure, not identity pinning). | Source (`torcert.c`) + **live repro (tested)**. |
+| A relay/bridge dial logs the lifetime line at severity `INFO` by default. | **Live repro (tested)**: a stock client dialing a patched evil bridge logged it at `[info]`. |
 | The shipped Whonix sink `Log notice file /run/tor/log` **drops** the `INFO` line. | **Live repro (tested)**: the same line was present in an `info` sink and absent from a `notice` sink. |
 | A faithful copy of the helper's grep/sed extracts the attacker's future date from the `info` log and nothing from the `notice` log. | **Live repro (tested)**. |
-| A directory-**authority** dial logs the line at severity `WARN`, which *does* land in the shipped `notice` sink and reach the helper. | **Source-derived (not live-reproduced)**: `src/core/or/channeltls.c` severity logic + `src/app/config/config.c` `LOG_PROTOCOL_WARN` default. |
+| A directory-**authority** dial logs the line at severity `WARN`, which lands in the shipped `notice` sink and reaches the helper. | **Source-derived (not live-reproduced)**: `channeltls.c` severity logic + `config.c` `LOG_PROTOCOL_WARN` default. |
+| A relay/bridge line can ALSO reach the `notice` sink under `ProtocolWarnings 1` (which maps `LOG_PROTOCOL_WARN` to `WARN`), not only under `Log info`. | **Source-derived**: `config.c` `ProtocolWarnings` (default 0). |
 
 ### Reachability under the shipped configuration
 
-- The shipped Whonix torrc sets exactly one sink: `Log notice file /run/tor/log`.
-  The helper reads that sink.
+- The shipped Whonix torrc sets exactly one sink: `Log notice file /run/tor/log`,
+  with `ProtocolWarnings` at its default `0`. The helper reads that sink.
 - A **relay/bridge** dial logs the certificate line at `INFO`, so under the shipped
   config it never reaches the helper. That path is **latent**: it reaches the helper
-  only if the operator enables a non-default `Log info`. (This corrects the original
-  framing of the question, which assumed the relay/bridge path was reachable as
-  shipped.)
+  only under a non-default setting -- either `Log info`, or `ProtocolWarnings 1`
+  (which promotes the line to `WARN`). (This corrects the original framing of the
+  question, which assumed the relay/bridge path was reachable as shipped.)
 - The **reachable** production vector is the directory-authority on-path MITM, which
   logs at `WARN` and does land in the shipped sink. That is source-derived here, not
   live-reproduced.
@@ -68,7 +90,8 @@ cross-checks?
 So the honest statement is: the **log-injection mechanism is proven and tested**
 (a peer can put an attacker-chosen date into the Tor log); its reachability to the
 helper under the shipped config is via the authority-`WARN` path (derived), while
-the relay/bridge-`INFO` path is latent behind a non-default debug setting.
+the relay/bridge path is latent behind a non-default setting (`Log info` or
+`ProtocolWarnings 1`).
 
 ## Why a partial cross-check is not enough
 
@@ -96,7 +119,7 @@ Investigated and ruled out (verified against Tor 0.4.9.15 source):
 
 - Tor's ControlPort exposes no peer/link certificate dates (no `GETINFO` item; the
   relevant feature request was never implemented). The log is the only surface, and
-  it carries no accept/reject marker.
+  it carries no accept/reject marker usable by the helper.
 - Authority key certificates *do* carry unforgeable, clock-independently validated
   dates, but Tor fetches them only to verify a consensus it already holds, so they
   are absent in the no-consensus cold-boot case and redundant whenever present; their
@@ -109,12 +132,17 @@ No authenticated replacement exists, so the drop is final rather than deferred.
 ## Reproduction
 
 See [`scripts/`](scripts/). The reproduction builds a patched Tor whose only change
-is an environment-gated post-dating of every generated certificate's `notBefore`
-(it reuses Tor's real certificate machinery; see
-[`scripts/evil-relay-postdate.patch`](scripts/evil-relay-postdate.patch)), runs it
-as an evil bridge, dials it with a stock Tor client logging to both an `info` and a
-`notice` sink, and shows the attacker date landing in the `info` log, being dropped
-by the `notice` sink, and being extracted by a faithful copy of the helper's parser.
+is an environment-gated post-dating of every generated X.509 certificate's
+`notBefore` (it reuses Tor's real certificate machinery; see
+[`scripts/evil-relay-postdate.patch`](scripts/evil-relay-postdate.patch)) -- this
+post-dates the CERTS-cell RSA identity certificate, which is the one Tor logs. It
+runs the patched Tor as an evil bridge, dials it with a stock Tor client logging to
+both an `info` and a `notice` sink, and shows the attacker date landing in the
+`info` log (alongside Tor's own rejection of the cell), being dropped by the
+`notice` sink, and being extracted by a faithful copy of the helper's parser. The
+driver asserts the attacker line was actually produced before drawing any
+conclusion, so an under-dated certificate or an unpatched binary fails loudly rather
+than reporting a false success.
 
 - [`scripts/repro.sh`](scripts/repro.sh) -- the full live end-to-end reproduction.
 - [`scripts/anondate-log-sink-demo.sh`](scripts/anondate-log-sink-demo.sh) -- a
@@ -138,11 +166,11 @@ date). The change is in the project's Kicksecure `helper-scripts` (the `anondate
 ## Scope and honesty note
 
 Every claim above is labeled tested (live reproduction) or source-derived. The
-log-injection mechanism is tested. The authority-`WARN` reachability path is
-derived from Tor source, not live-reproduced. The relay/bridge path is latent under
-the shipped configuration. Nothing here is a Tor vulnerability: Tor rejects the
-forged certificate correctly; the finding is about a downstream consumer trusting
-the log.
+log-injection mechanism is tested. The authority-`WARN` reachability path and the
+`ProtocolWarnings 1` route are derived from Tor source, not live-reproduced. The
+relay/bridge path is latent under the shipped configuration. Nothing here is a Tor
+vulnerability: Tor rejects the forged certificate as not-yet-valid; the finding is
+about a downstream consumer trusting the log.
 
 ## Licensing
 
