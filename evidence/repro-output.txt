@@ -3,21 +3,23 @@ bridge at TOR_EVIL_POSTDATE_DAYS=365, stock tor client dialing it as a bridge).
 The "faithful helper sink" lines use a copy of the real parser's grep/sed.
 
 ================ EVIDENCE ================
---- client INFO log: cert-lifetime + severity lines ---
-78:Nov 28 17:57:01.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
-79:Nov 28 17:57:01.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:01 2026 UTC.)
-109:Nov 28 17:57:02.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
-110:Nov 28 17:57:02.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:02 2026 UTC.)
-140:Nov 28 17:57:03.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
-141:Nov 28 17:57:03.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:03 2026 UTC.)
+--- client INFO log: cert-lifetime + rejection + severity lines ---
+78:Nov 28 20:33:42.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
+79:Nov 28 20:33:42.000 [info] (certificate lifetime runs from Nov 29 01:33:37 2027 GMT through Nov 28 01:33:37 2028 GMT. Your time is Nov 29 01:33:42 2026 UTC.)
+80:Nov 28 20:33:42.000 [info] or_handshake_certs_ed25519_ok(): Received a bad CERTS cell: The legacy RSA ID certificate was not valid
+81:Nov 28 20:33:42.000 [info] channel_tls_process_certs_cell(): Received a bad CERTS cell on OR connection (handshaking (Tor, v3 handshake)) with 127.0.0.1:9777 ID=<none> RSA_ID=8E90618D127F634E4D76ED91C2B2508204DE252D: Invalid certificate chain!
+109:Nov 28 20:33:43.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
+110:Nov 28 20:33:43.000 [info] (certificate lifetime runs from Nov 29 01:33:37 2027 GMT through Nov 28 01:33:37 2028 GMT. Your time is Nov 29 01:33:43 2026 UTC.)
+111:Nov 28 20:33:43.000 [info] or_handshake_certs_ed25519_ok(): Received a bad CERTS cell: The legacy RSA ID certificate was not valid
+112:Nov 28 20:33:43.000 [info] channel_tls_process_certs_cell(): Received a bad CERTS cell on OR connection (handshaking (Tor, v3 handshake)) with 127.0.0.1:9777 ID=<none> RSA_ID=8E90618D127F634E4D76ED91C2B2508204DE252D: Invalid certificate chain!
 
 --- same lines in the NOTICE log (shipped /run/tor/log level) ---
 (NONE in notice log -- shipped sink drops the [info] line)
 
 --- faithful helper sink on the INFO log (grep for invalid, sed the date) ---
 cert-lifetime-valid: INVALID (exit 1) -> a parser proceeds to the cert date
-cert-valid-after (from INFO log): "Nov 28 22:56:55 2027 GMT"
-  => date -> 2027-11-28 22:56:55 UTC (real now: 2026-11-28 22:57:04 UTC)
+cert-valid-after (from INFO log): "Nov 29 01:33:37 2027 GMT"
+  => date -> 2027-11-29 01:33:37 UTC (real now: 2026-11-29 01:33:45 UTC)
 
 --- faithful helper sink on the NOTICE log (shipped config) ---
 cert-valid-after (from NOTICE log): ""
@@ -26,12 +28,19 @@ cert-valid-after (from NOTICE log): ""
 ================ END EVIDENCE ================
 
 Reading of the evidence:
-- The attacker's future notBefore (Nov 28 2027, +1 year from the real Nov 28 2026)
-  appears in the client's info log, logged verbatim by Tor before it rejects the
-  bridge on identity pinning.
-- The line is at severity [info], confirming a relay/bridge dial logs at INFO.
-- The same line is absent from the notice-level log, so the shipped
-  "Log notice file /run/tor/log" sink never records it: the relay/bridge path is
+- The attacker's future notBefore (Nov 29 2027, +1 year from the real Nov 29 2026)
+  appears in the client's info log, logged verbatim by Tor.
+- The log names the exact code path and reason: or_handshake_certs_ed25519_ok()
+  rejects the cell as "The legacy RSA ID certificate was not valid" -- i.e. Tor
+  refuses the connection because the certificate is not yet valid (its lifetime),
+  NOT because of identity pinning. Tor is not fooled; but it has already written the
+  attacker's chosen date to the log before rejecting.
+- The logged lifetime is the CERTS-cell legacy RSA identity certificate's, consistent
+  with torcert.c's Ed25519 handshake path calling tor_tls_cert_is_valid on rsa_id_cert.
+- Severity is [info], confirming a relay/bridge dial logs at INFO under the default
+  ProtocolWarnings 0.
+- The same lines are absent from the notice-level log, so the shipped
+  "Log notice file /run/tor/log" sink never records them: the relay/bridge path is
   latent under the shipped config.
 - The faithful copy of the parser extracts the attacker date from the info log and
   nothing from the notice log.
