@@ -1,0 +1,37 @@
+Captured output of a real run of scripts/repro.sh (Tor 0.4.9.15, patched evil
+bridge at TOR_EVIL_POSTDATE_DAYS=365, stock tor client dialing it as a bridge).
+The "faithful helper sink" lines use a copy of the real parser's grep/sed.
+
+================ EVIDENCE ================
+--- client INFO log: cert-lifetime + severity lines ---
+78:Nov 28 17:57:01.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
+79:Nov 28 17:57:01.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:01 2026 UTC.)
+109:Nov 28 17:57:02.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
+110:Nov 28 17:57:02.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:02 2026 UTC.)
+140:Nov 28 17:57:03.000 [info] Certificate not yet valid. Either their clock is set wrong, or your clock is wrong.
+141:Nov 28 17:57:03.000 [info] (certificate lifetime runs from Nov 28 22:56:55 2027 GMT through Nov 27 22:56:55 2028 GMT. Your time is Nov 28 22:57:03 2026 UTC.)
+
+--- same lines in the NOTICE log (shipped /run/tor/log level) ---
+(NONE in notice log -- shipped sink drops the [info] line)
+
+--- faithful helper sink on the INFO log (grep for invalid, sed the date) ---
+cert-lifetime-valid: INVALID (exit 1) -> a parser proceeds to the cert date
+cert-valid-after (from INFO log): "Nov 28 22:56:55 2027 GMT"
+  => date -> 2027-11-28 22:56:55 UTC (real now: 2026-11-28 22:57:04 UTC)
+
+--- faithful helper sink on the NOTICE log (shipped config) ---
+cert-valid-after (from NOTICE log): ""
+  => EMPTY: the shipped notice sink defeats the relay/bridge path
+
+================ END EVIDENCE ================
+
+Reading of the evidence:
+- The attacker's future notBefore (Nov 28 2027, +1 year from the real Nov 28 2026)
+  appears in the client's info log, logged verbatim by Tor before it rejects the
+  bridge on identity pinning.
+- The line is at severity [info], confirming a relay/bridge dial logs at INFO.
+- The same line is absent from the notice-level log, so the shipped
+  "Log notice file /run/tor/log" sink never records it: the relay/bridge path is
+  latent under the shipped config.
+- The faithful copy of the parser extracts the attacker date from the info log and
+  nothing from the notice log.
