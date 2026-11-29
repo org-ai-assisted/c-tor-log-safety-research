@@ -54,6 +54,14 @@ mkdir -p "${work}/relay/data" "${work}/client/data"
 chmod 700 "${work}/relay/data" "${work}/client/data"
 relay_or=9777
 
+## SAFETY: a fully local, NON-published evil relay. The containment knobs below are
+## deliberate and must not be relaxed:
+##   - ORPort is loopback-only (127.0.0.1): unreachable from outside this host.
+##   - PublishServerDescriptor 0: never advertised to the real Tor directory, so no
+##     real client can discover or dial it.
+##   - ExitRelay 0: never carries exit traffic.
+## The patched binary must NEVER be run as a published or exit relay; its only role
+## is to present an attacker-chosen certificate to the local client started below.
 cat > "${work}/relay/torrc" <<EOF
 ORPort 127.0.0.1:${relay_or}
 SocksPort 0

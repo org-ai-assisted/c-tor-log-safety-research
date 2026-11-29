@@ -129,6 +129,28 @@ Investigated and ruled out (verified against Tor 0.4.9.15 source):
 
 No authenticated replacement exists, so the drop is final rather than deferred.
 
+## Safety
+
+Everything here is a contained, local research payload -- not a deployable attack:
+
+- The reproduction is self-contained on loopback. The evil relay listens on
+  `127.0.0.1` only and sets `PublishServerDescriptor 0`, so it is **never advertised
+  to or reachable by the real Tor network**; it is also `ExitRelay 0`. The stock
+  client reaches it solely through a local `Bridge 127.0.0.1:...` line. No remote
+  relay, bridge, or client is targeted -- the whole exchange is between two local
+  processes.
+- The patch (`scripts/evil-relay-postdate.patch`) is gated behind the
+  `TOR_EVIL_POSTDATE_DAYS` environment variable and is a no-op (stock behaviour)
+  unless it is set to a positive integer. It only shifts a certificate's validity
+  window into the future; it changes no other Tor behaviour and is not an exploit.
+- **Do not run the patched binary as a published or exit relay.** Its only purpose
+  is to present an attacker-chosen certificate date to a client you control, on
+  localhost. Removing `PublishServerDescriptor 0` would advertise a relay that serves
+  invalid certificates to real clients -- do not do that.
+- The scripts are non-destructive: `repro.sh` creates and removes only a
+  `reprowork/` subdirectory of the current directory, and kills only the two child
+  Tor processes it started (by their own PIDs).
+
 ## Reproduction
 
 See [`scripts/`](scripts/). The reproduction builds a patched Tor whose only change
