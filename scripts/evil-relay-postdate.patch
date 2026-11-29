@@ -1,26 +1,30 @@
 Evil-relay reproduction patch for Tor 0.4.9.15.
 
 Single, environment-gated change to src/lib/tls/x509.c: when
-TOR_EVIL_POSTDATE_DAYS is set to a positive integer, every certificate Tor
-generates has its notBefore post-dated by that many days. This reuses Tor's
-real certificate-generation machinery (same key, same CERTS-cell path); only
-the lifetime window is shifted into the future. Unset = stock behaviour
-(control case). The patch exists ONLY to make a relay/bridge present an
-attacker-chosen future notBefore to a dialing client, so the client logs it.
+TOR_EVIL_POSTDATE_DAYS is set to a positive integer, every X.509 certificate Tor
+generates has its notBefore post-dated by that many days. This reuses Tor's real
+certificate-generation machinery (same key, same CERTS-cell path); only the
+lifetime window is shifted into the future. Unset = stock behaviour (control
+case). The patch exists ONLY to make a relay/bridge present an attacker-chosen
+future notBefore (in particular on the CERTS-cell RSA identity certificate, which
+is the one Tor logs) to a dialing client, so the client logs it.
 
 Apply from the Tor source root:  patch -p1 < evil-relay-postdate.patch
 
+(The hunk line numbers are for Tor 0.4.9.15's src/lib/tls/x509.c; patch matches
+on context, so a small line-number drift in another point release is tolerated.)
+
 --- a/src/lib/tls/x509.c
 +++ b/src/lib/tls/x509.c
-@@ -50,6 +50,22 @@
+@@ -52,6 +52,22 @@
 
    *start_time_out = start_time;
    *end_time_out = end_time;
 +
-+  /* EVIL-RELAY REPRO (Tor-log-trust investigation only).
++  /* EVIL-RELAY REPRO (anondate Tor-log-trust investigation only).
 +   * If TOR_EVIL_POSTDATE_DAYS>0, post-date EVERY generated cert's not-before
 +   * by that many days. A dialing client then logs an attacker-chosen future
-+   * "certificate lifetime runs from <future>" which a log parser reads. Unset =
++   * "certificate lifetime runs from <future>" which anondate parses. Unset =
 +   * stock behaviour (control case). */
 +  {
 +    const char *evil_days_str = getenv("TOR_EVIL_POSTDATE_DAYS");
@@ -33,3 +37,5 @@ Apply from the Tor source root:  patch -p1 < evil-relay-postdate.patch
 +    }
 +  }
  }
+
+ /** Return a set of digests for the public key in <b>cert</b>, or NULL if this

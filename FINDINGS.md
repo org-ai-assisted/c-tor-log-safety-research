@@ -98,7 +98,10 @@ A:
      level drops it.
   3. A faithful copy of the helper's parser (grep + sed) on the `info` log yields
      `Nov 28 22:56:55 2027 GMT`, i.e. a date ~1 year forward from the real
-     `2026-11-28`. End-to-end: attacker date -> clock jump.
+     `2026-11-28`. The attacker-date EXTRACTION is what the reproduction tests. The
+     subsequent clock move is not exercised here: it is the consumer's documented
+     behavior (anondate-set adopts this date via its forward-only path) and is
+     SOURCE-derived, not reproduced.
   4. The same parser on the `notice` log yields empty.
 
 ### 3d. The helper's parser (SOURCE)
